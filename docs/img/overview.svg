@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="200" viewBox="0 0 900 200" font-family="Segoe UI,Helvetica,Arial,sans-serif" role="img" aria-label="kisa-video-kurgu: Arka plan + ses + metin -&gt; montaj.py -&gt; 9:16 video + QA">
+<title>kisa-video-kurgu: Arka plan + ses + metin -&gt; montaj.py -&gt; 9:16 video + QA</title>
+<rect width="900" height="200" rx="16" fill="#0d1117"/>
+<rect x="30" y="60" width="240" height="80" rx="12" fill="#161b22" stroke="#f78166" stroke-width="2"/>
+<text x="150" y="106" fill="#e6edf3" font-size="18" text-anchor="middle">Arka plan + ses + metin</text>
+<path d="M278 100h42m-10-8 10 8-10 8" stroke="#f78166" stroke-width="3" fill="none"/>
+<rect x="330" y="60" width="240" height="80" rx="12" fill="#161b22" stroke="#f78166" stroke-width="2"/>
+<text x="450" y="106" fill="#e6edf3" font-size="18" text-anchor="middle">montaj.py</text>
+<path d="M578 100h42m-10-8 10 8-10 8" stroke="#f78166" stroke-width="3" fill="none"/>
+<rect x="630" y="60" width="240" height="80" rx="12" fill="#161b22" stroke="#f78166" stroke-width="2"/>
+<text x="750" y="106" fill="#e6edf3" font-size="18" text-anchor="middle">9:16 video + QA</text>
+</svg>
