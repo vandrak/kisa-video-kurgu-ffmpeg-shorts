@@ -40,3 +40,7 @@ With `--script`, caption timing is estimated from text length. If a transcriptio
 ## 5. Publishing
 
 Never upload or post without explicit approval. Never read credential files. Disclose AI-generated voice or imagery where the platform requires it.
+
+## 6. When something fails
+
+If an error memory is installed (a solution network or handoff error memory), search it with the error text first. Do not repeat a fix the record marks as failed. Save a lasting fix with its signature (example: `ffmpeg|libass missing|subtitles filter`); without a memory, summarize the fix for the user.
