@@ -12,6 +12,7 @@ from pathlib import Path
 
 # ASS script resolution. libass scales captions to the real video size, so this stays 1080x1920.
 WIDTH, HEIGHT = 1080, 1920
+SKILL_DIR = Path(__file__).resolve().parents[1]
 SIZES = {"1080x1920": (1080, 1920), "720x1280": (720, 1280)}
 DEFAULT_SIZE = "1080x1920"
 BS = chr(92)
@@ -103,6 +104,38 @@ def build_ass(captions, hook, duration, font):
     for start, end, style, text in events:
         document += f"Dialogue: 0,{ass_time(start)},{ass_time(end)},{style},,0,0,0,,{ass_text(text)}\n"
     return document
+
+
+def load_corrections(path):
+    """Read a corrections file: {"replace": {"wrong spelling": "Right Spelling"}} (keys matched without case)."""
+    data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    mapping = data.get("replace") if isinstance(data, dict) else None
+    if not isinstance(mapping, dict) or not all(isinstance(k, str) and isinstance(v, str) and k.strip()
+                                                for k, v in mapping.items()):
+        raise ValueError(f"{path}: needs an object {{\"replace\": {{\"wrong\": \"right\"}}}}")
+    return mapping
+
+
+def apply_corrections(text, mapping):
+    """Replace whole words or phrases, longest key first, ignoring case. Fixes ASR/brand spellings."""
+    for wrong in sorted(mapping, key=len, reverse=True):
+        pattern = re.compile(r"(?<!\w)" + re.escape(wrong.strip()) + r"(?!\w)", re.IGNORECASE)
+        text = pattern.sub(lambda _match, right=mapping[wrong]: right, text)
+    return text
+
+
+def load_preset(name):
+    """A preset is a JSON file with size, music_db, max_words. `name` is a file path or a bundled preset name."""
+    path = Path(name)
+    if not path.is_file():
+        path = SKILL_DIR / "presets" / f"{name}.json"
+    if not path.is_file():
+        known = ", ".join(sorted(p.stem for p in (SKILL_DIR / "presets").glob("*.json")))
+        raise ValueError(f"unknown preset {name!r} (bundled: {known or 'none'})")
+    preset = json.loads(path.read_text(encoding="utf-8-sig"))
+    if preset.get("size", DEFAULT_SIZE) not in SIZES:
+        raise ValueError(f"{path}: size must be one of {', '.join(sorted(SIZES))}")
+    return preset
 
 
 def escape_filter_path(path, platform=None):
@@ -241,6 +274,9 @@ def render(args):
             raise RuntimeError(f"output exists, pass --overwrite: {target}")
     duration = media_duration(voice, ffprobe)
     text = source.read_text(encoding="utf-8-sig")
+    if args.corrections:
+        fixes = load_corrections(args.corrections)
+        text, args.hook = apply_corrections(text, fixes), apply_corrections(args.hook, fixes)
     if args.srt:
         cues = parse_srt(text, duration)
     else:
@@ -318,13 +354,22 @@ def main(argv=None):
     parser.add_argument("--out", required=True, help="output .mp4")
     parser.add_argument("--hook", default="", help="headline shown for the first 3 seconds")
     parser.add_argument("--music", help="background music, looped")
-    parser.add_argument("--music-db", type=float, default=-22.0)
-    parser.add_argument("--size", choices=sorted(SIZES), default=DEFAULT_SIZE,
-                        help="output size; 720x1280 renders faster and smaller (default: %(default)s)")
+    parser.add_argument("--music-db", type=float, help="music level in dB (default -22)")
+    parser.add_argument("--size", choices=sorted(SIZES),
+                        help=f"output size; 720x1280 renders faster and smaller (default {DEFAULT_SIZE})")
+    parser.add_argument("--preset", help="bundled preset name or JSON file: size, music_db, max_words")
+    parser.add_argument("--corrections", help='JSON {"replace": {"wrong": "Right"}} applied to captions and hook')
     parser.add_argument("--font", default="Arial")
-    parser.add_argument("--max-words", type=int, default=4)
+    parser.add_argument("--max-words", type=int, help="words per caption (default 4)")
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args(argv)
+    try:
+        preset = load_preset(args.preset) if args.preset else {}
+    except (ValueError, OSError) as error:
+        parser.error(str(error))
+    for field, fallback in (("size", DEFAULT_SIZE), ("music_db", -22.0), ("max_words", 4)):
+        if getattr(args, field) is None:  # an explicit flag beats the preset, the preset beats the default
+            setattr(args, field, preset.get(field, fallback))
     if args.max_words < 1:
         parser.error("--max-words must be at least 1")
     if Path(args.out).suffix.lower() != ".mp4":

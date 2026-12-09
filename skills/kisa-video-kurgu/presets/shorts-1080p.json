@@ -1,0 +1,6 @@
+{
+  "_note": "Default vertical short: 1080x1920. Safe zone is built in (captions keep 20% free at the bottom, 15% at the right).",
+  "size": "1080x1920",
+  "music_db": -22,
+  "max_words": 4
+}
