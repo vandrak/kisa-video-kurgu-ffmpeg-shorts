@@ -1,37 +1,30 @@
 <img src="docs/img/logo.svg" width="96" alt="kisa-video-kurgu logo">
 
-# kisa-video-kurgu
+# kisa-video-kurgu: an agent skill that edits vertical short videos (Shorts, Reels) with ffmpeg
 
-**A skill and Python CLI that assemble vertical short videos without a GPU.**
+[Türkçe](README.md) · English
 
-[Türkçe](README.md)
-
-From a background, a voice track and its text it renders a 1080x1920 video: captions in a safe zone, a headline for the first 3 seconds, optional music, -14 LUFS audio and 3 QA frames. Everything runs locally with ffmpeg. It does not generate voice or imagery.
+kisa-video-kurgu is an agent skill and Python command-line tool that turns a background clip or image, a voice recording and a script into a 9:16 short video for YouTube Shorts, Instagram Reels or TikTok. It needs no GPU: everything runs locally on the CPU with ffmpeg. The output has captions in a safe zone, a headline for the first 3 seconds, optional music, -14 LUFS audio and 3 QA frames. It does not generate voice or imagery; it only assembles the files you provide.
 
 ![Background + voice + text → montaj.py → 9:16 video + QA](docs/img/overview.en.svg)
 
-## Install
+## Which agents does it work with?
 
-Copy `skills/kisa-video-kurgu` into your agent's skill folder:
+`SKILL.md` uses the open Agent Skills format, and `kur.py` copies the skill into the folder of Claude Code, Codex CLI, Gemini CLI, OpenCode, Cursor, GitHub Copilot CLI, Antigravity or the shared `~/.agents/skills` path. For agents that do not read skills, `AGENTS.md` carries the same rules. The scripts are tool-independent command-line programs and also work without any agent.
+
+## How do I install it?
+
+Requirements: Python 3.8+, and `ffmpeg` plus `ffprobe` with libass on PATH.
 
 ```bash
-git clone https://github.com/vandrak/kisa-video-kurgu
-mkdir -p ~/.claude/skills ~/.agents/skills
-cp -r kisa-video-kurgu/skills/kisa-video-kurgu ~/.claude/skills/    # Claude Code
-cp -r kisa-video-kurgu/skills/kisa-video-kurgu ~/.agents/skills/    # agents reading ~/.agents/skills (e.g. Codex)
+git clone https://github.com/vandrak/kisa-video-kurgu-ffmpeg-shorts kisa-video-kurgu
+cd kisa-video-kurgu
+python kur.py --hedef claude,codex      # into your user folder
 ```
 
-Windows PowerShell:
+`--hedef` accepts `claude`, `codex`, `gemini`, `opencode`, `cursor`, `copilot`, `antigravity`, `agents` and `all`. Add `--proje .` to install into a project, or `--kuru` to print the plan only. An existing skill is left alone unless you pass `--overwrite`; then the old copy moves to a `skills-yedek` folder.
 
-```powershell
-git clone https://github.com/vandrak/kisa-video-kurgu
-New-Item -ItemType Directory -Force "$HOME\.claude\skills" | Out-Null
-Copy-Item -Recurse kisa-video-kurgu\skills\kisa-video-kurgu "$HOME\.claude\skills\"
-```
-
-Then say "edit a short video from this voice and image".
-
-Requirements: Python 3.8+, `ffmpeg` and `ffprobe` with libass on PATH.
+To install by hand, copy `skills/kisa-video-kurgu` into your agent's skill folder (for example `~/.claude/skills/`). Then tell your agent "edit a short video from this voice and image".
 
 ### Installing ffmpeg (libass required)
 
@@ -43,7 +36,7 @@ Requirements: Python 3.8+, `ffmpeg` and `ffprobe` with libass on PATH.
 
 If the tools are not on PATH, set `FFMPEG` and `FFPROBE` to their file paths. `ffmpeg -filters | grep ass` must print a line.
 
-## Command line
+## How do I use it?
 
 ```bash
 python skills/kisa-video-kurgu/scripts/montaj.py \
@@ -51,9 +44,20 @@ python skills/kisa-video-kurgu/scripts/montaj.py \
   --hook "Short headline" --music music.mp3 --out out/video.mp4
 ```
 
-Pass `--srt voice.srt` instead of `--script` to take timing from a file (e.g. Whisper output).
+A `.json` summary, a `.qa.md` checklist and 3 JPEG frames are written next to the video. Pass `--srt voice.srt` instead of `--script` to take timing from a file (e.g. Whisper output).
 
-Options: `--music-db` (default -22), `--font` (Arial), `--max-words` (4), `--overwrite`. A `.json`, a `.qa.md` and 3 JPEG frames are written next to the video.
+Main options:
+
+- `--size 720x1280` (default `1080x1920`) and `--preset shorts-720p|shorts-1080p|file.json`: an explicit flag beats the preset, the preset beats the default.
+- `--corrections corrections.json`: fixes misspellings in captions and the hook (see `corrections.example.json`).
+- `--music-db` (default -22), `--font` (Arial), `--max-words` (4), `--overwrite`.
+- `scripts/sessizlik_kes.py voice.wav voice.cut.wav`: cuts long silences from the voice.
+
+## How does it work?
+
+1. `montaj.py` fits the background into a 9:16 frame, mixes the voice with optional music and normalizes loudness to -14 LUFS.
+2. It burns captions in with libass, keeping 20% free at the bottom and 15% at the right; the headline sits at the top. With `--script`, caption timing is estimated from text length.
+3. An ffprobe gate checks resolution, h264/yuv420p, an audio stream, duration and the audio/video length difference. Any failure gives exit code **3**. Run the gate later with `montaj.py qa video.mp4 --duration 12.5 --size 720x1280`.
 
 ## Limits
 
@@ -62,37 +66,24 @@ Options: `--music-db` (default -22), `--font` (Arial), `--max-words` (4), `--ove
 - If the font is missing, libass picks another one.
 - No upload or posting.
 - Rights to footage, voice and music are your responsibility.
+- Tested on Windows with Python 3.14; not tried on macOS or Linux.
 
-## More features
+## FAQ
 
-- `--size 720x1280` (default `1080x1920`) and `--preset shorts-720p|shorts-1080p|file.json`: an explicit flag beats the preset, the preset beats the default.
-- `--corrections corrections.json`: fixes misspellings in captions and the hook (`corrections.example.json`).
-- `scripts/sessizlik_kes.py voice.wav voice.cut.wav`: cuts long silences from the voice.
-- Output gate: ffprobe checks resolution, codec, audio stream, duration and audio/video length difference; any failure gives exit code **3**. Run it later with `montaj.py qa video.mp4 --duration 12.5 --size 720x1280`.
+### Can I edit a short video without a GPU?
+Yes. Rendering runs on the CPU through ffmpeg. You only need ffmpeg built with libass and Python 3.8+.
 
-The silence cut, corrections dictionary and preset ideas are adapted from the MIT-licensed [avenoxskills](https://github.com/avenox-studio/avenoxskills); the code is rewritten (see `NOTICE.md`).
+### How is caption timing decided?
+With `--script`, timing is estimated from text length. For tighter timing, transcribe the voice to SRT with any transcription tool and pass it with `--srt`.
 
-## Tool compatibility
+### Which AI coding agents can use it?
+`kur.py` has ready folder mappings for Claude Code, Codex CLI, Gemini CLI, OpenCode, Cursor, GitHub Copilot CLI and Antigravity. For other tools, copy the skill folder yourself or point the agent at `AGENTS.md`.
 
-The scripts are tool-independent command-line programs, and SKILL.md uses the open Agent Skills format (only `name` + `description`). `kur.py` copies the skill into your tool's folder (checked against official docs, Dec 2026):
+### Can it render 720p?
+Yes: pass `--size 720x1280` or `--preset shorts-720p`. The default is 1080x1920.
 
-| Tool | `--hedef` | User folder | Project folder (`--proje`) |
-|---|---|---|---|
-| Claude Code | `claude` | `~/.claude/skills` | `.claude/skills` |
-| Codex CLI | `codex` | `~/.agents/skills` | `.agents/skills` |
-| Gemini CLI | `gemini` | `~/.gemini/skills` (`~/.agents/skills` is read too) | `.gemini/skills` |
-| OpenCode | `opencode` | `~/.config/opencode/skills` | `.opencode/skills` |
-| Cursor | `cursor` | `~/.cursor/skills` | `.cursor/skills` |
-| GitHub Copilot CLI | `copilot` | `~/.copilot/skills` | `.github/skills` |
-| Antigravity | `antigravity` | `~/.gemini/config/skills` | `.agents/skills` |
-| Shared path | `agents` | `~/.agents/skills` | `.agents/skills` |
-
-```bash
-python kur.py --hedef claude,codex        # into your user folder
-python kur.py --hedef all --proje . --kuru  # into a project, plan only
-```
-
-An existing skill is left alone unless you pass `--overwrite`; then the old copy moves to a `skills-yedek` folder. `AGENTS.md` carries the same rules for agents that do not read skills.
+### Does it upload the video for me?
+No. The tool never uploads or posts anything; publishing and the rights to the material are up to you.
 
 ## Tests
 
@@ -100,8 +91,12 @@ An existing skill is left alone unless you pass `--overwrite`; then the old copy
 python -m unittest discover -s tests
 ```
 
-Run on Windows with Python 3.14. Not tried on macOS or Linux; use `python3` if `python` is missing.
+Tests that need ffmpeg are skipped when it is missing.
+
+## Credits
+
+The silence cut, corrections dictionary and preset ideas are adapted from the MIT-licensed [avenoxskills](https://github.com/avenox-studio/avenoxskills); the code is rewritten (see `NOTICE.md`).
 
 ## License
 
-MIT
+MIT, see `LICENSE`.
