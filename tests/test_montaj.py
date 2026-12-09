@@ -8,7 +8,10 @@ from pathlib import Path
 
 SCRIPTS = Path(__file__).parents[1] / "skills/kisa-video-kurgu/scripts"
 sys.path.insert(0, str(SCRIPTS))
-from montaj import ass_text, ass_time, chunk_script, parse_srt, timings  # noqa: E402
+from montaj import (ass_text, ass_time, chunk_script, escape_filter_path, find_tool, has_filter,  # noqa: E402
+                    parse_duration, parse_srt, qa_gate, timings)
+
+BS = chr(92)
 
 
 class UnitTest(unittest.TestCase):
@@ -33,6 +36,57 @@ class UnitTest(unittest.TestCase):
     def test_ass_helpers(self):
         self.assertEqual(ass_time(3661.5), "1:01:01.50")
         self.assertNotIn("{", ass_text("{\\b1}x"))
+
+
+class PortabilityTest(unittest.TestCase):
+    def test_escape_windows(self):
+        self.assertEqual(escape_filter_path("C:" + BS + "Users" + BS + "Ali Veli" + BS + "x.ass", "win32"),
+                         "C" + BS * 2 + ":/Users/Ali Veli/x.ass")
+        self.assertEqual(escape_filter_path("D:/a,b/[c];'d.ass", "win32"),
+                         "D" + BS * 2 + ":/a" + BS + ",b/" + BS + "[c" + BS + "]" + BS + ";" + BS * 3 + "'d.ass")
+
+    def test_escape_posix_keeps_backslash_as_a_filename_character(self):
+        for platform in ("linux", "darwin"):
+            self.assertEqual(escape_filter_path("/tmp/a b/çay:1.ass", platform), "/tmp/a b/çay" + BS * 2 + ":1.ass")
+            self.assertEqual(escape_filter_path("/x/a" + BS + "b.ass", platform), "/x/a" + BS * 4 + "b.ass")
+            self.assertEqual(escape_filter_path("/x/it's [1], 2; ok.ass", platform),
+                             "/x/it" + BS * 3 + "'s " + BS + "[1" + BS + "]" + BS + ", 2" + BS + "; ok.ass")
+
+    def test_find_tool(self):
+        fake = {"nope": None, "ffmpeg": "/usr/bin/ffmpeg"}.get
+        self.assertEqual(find_tool("ffmpeg", {}, fake), "/usr/bin/ffmpeg")
+        with self.assertRaises(RuntimeError) as caught:
+            find_tool("ffprobe", {}, fake)
+        self.assertIn("FFPROBE", str(caught.exception))
+        self.assertEqual(find_tool("ffprobe", {"FFPROBE": "/opt/ffprobe"}, lambda name: name), "/opt/ffprobe")
+        with self.assertRaises(RuntimeError):
+            find_tool("ffprobe", {"FFPROBE": "/no/such/file"}, lambda name: None)
+
+    def test_has_filter_and_duration(self):
+        listing = chr(10).join([" T.. ass               V->V       Render ASS subtitles", " ... scale  V->V  Scale", ""])
+        self.assertTrue(has_filter(listing, "ass"))
+        self.assertFalse(has_filter(listing, "subtitles"))
+        for bad in ("N/A", "", "0", "-1", "inf"):
+            with self.assertRaises(ValueError):
+                parse_duration(bad)
+        self.assertEqual(parse_duration("3.5" + chr(10)), 3.5)
+
+    def test_qa_gate_flags_each_problem(self):
+        good = {"streams": [{"codec_type": "video", "codec_name": "h264", "pix_fmt": "yuv420p", "width": 720,
+                             "height": 1280, "duration": "3.0"},
+                            {"codec_type": "audio", "codec_name": "aac", "channels": 2, "duration": "3.0"}],
+                "format": {"duration": "3.0"}}
+        self.assertTrue(all(ok for ok, _, _ in qa_gate(good, "720x1280", 3.0, 4)))
+        def failing(info, size="720x1280", duration=3.0, captions=4):
+            return {label for ok, label, _ in qa_gate(info, size, duration, captions) if not ok}
+        self.assertEqual(failing(good, size="1080x1920"), {"resolution"})
+        self.assertEqual(failing(good, duration=5.0), {"duration"})
+        self.assertEqual(failing(good, captions=0), {"captions burned in"})
+        mute = {**good, "streams": good["streams"][:1]}
+        self.assertEqual(failing(mute), {"audio stream"})
+        drift = {**good, "streams": [good["streams"][0], {**good["streams"][1], "duration": "2.0"}]}
+        self.assertEqual(failing(drift), {"audio/video length"})
+        self.assertIn("resolution", failing({"streams": [], "format": {}}))
 
 
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "ffmpeg not installed")
@@ -69,6 +123,30 @@ class RenderTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             info = json.loads((d / "out.json").read_text(encoding="utf-8"))
             self.assertEqual((info["captions"], info["timing"]), (1, "srt"))
+
+    def test_special_characters_in_path_and_720p_and_qa_gate(self):
+        name = "ugc çay [x],y;'z" if sys.platform == "win32" else "ugc çay [x],y;'z:q"
+        with tempfile.TemporaryDirectory(prefix=name) as tmp:
+            d = Path(tmp)
+            for filename, source in (("bg.png", ["color=c=teal:s=640x360", "-frames:v", "1"]),
+                                     ("voice.wav", ["sine=f=300:d=2"])):
+                subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", *source, str(d / filename)],
+                               check=True)
+            (d / "s.txt").write_text("Türkçe karakterler: ğüşiöçİ.", encoding="utf-8")
+            base = [sys.executable, str(SCRIPTS / "montaj.py"), "--background", str(d / "bg.png"),
+                    "--voice", str(d / "voice.wav"), "--script", str(d / "s.txt"), "--size", "720x1280"]
+            result = subprocess.run([*base, "--out", str(d / "o.mp4")], capture_output=True, text=True,
+                                    encoding="utf-8")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            info = json.loads((d / "o.json").read_text(encoding="utf-8"))
+            self.assertEqual(info["size"], "720x1280")
+            self.assertTrue(all(item["ok"] for item in info["qa_gate"]))
+            gate = [sys.executable, str(SCRIPTS / "montaj.py"), "qa", str(d / "o.mp4"), "--duration", "2"]
+            self.assertEqual(subprocess.run([*gate, "--size", "720x1280"], capture_output=True).returncode, 0)
+            self.assertEqual(subprocess.run(gate, capture_output=True).returncode, 3)  # wrong size fails the gate
+            bad_env = {**__import__("os").environ, "FFMPEG": str(d / "missing")}
+            self.assertEqual(subprocess.run([*base, "--out", str(d / "p.mp4")], capture_output=True,
+                                            env=bad_env).returncode, 1)
 
 
 if __name__ == "__main__":
