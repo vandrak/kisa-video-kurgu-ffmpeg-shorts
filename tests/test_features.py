@@ -14,9 +14,9 @@ from sessizlik_kes import build_graph, keep_ranges, parse_silences  # noqa: E402
 
 class CorrectionsTest(unittest.TestCase):
     def test_whole_phrase_longest_first_case_blind(self):
-        fixes = {"cloud": "Claude", "cloud code": "Claude Code", "iyi gün": "İyi Gün"}
-        self.assertEqual(apply_corrections("Cloud Code ve cloud, iyi gün! Clouds kalır.", fixes),
-                         "Claude Code ve Claude, İyi Gün! Clouds kalır.")
+        fixes = {"ay": "iPhone", "ay fon": "iPhone 15", "yeni yıl": "Yeni Yıl"}
+        self.assertEqual(apply_corrections("Ay Fon ve ay, yeni yıl! Aylar kalır.", fixes),
+                         "iPhone 15 ve iPhone, Yeni Yıl! Aylar kalır.")
 
     def test_replacement_is_literal(self):
         self.assertEqual(apply_corrections("a b", {"a": r"\1 $1 \g<0>"}), r"\1 $1 \g<0> b")
@@ -80,9 +80,9 @@ class SilenceCutTest(unittest.TestCase):
             d = Path(tmp)
             for name, source in (("bg.png", ["color=c=teal:s=320x180", "-frames:v", "1"]), ("v.wav", ["sine=f=300:d=2"])):
                 subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", *source, str(d / name)], check=True)
-            (d / "s.srt").write_text(chr(10).join(["1", "00:00:00,000 --> 00:00:01,500", "cloud code burada", ""]),
+            (d / "s.srt").write_text(chr(10).join(["1", "00:00:00,000 --> 00:00:01,500", "ay fon burada", ""]),
                                      encoding="utf-8")
-            (d / "c.json").write_text('{"replace": {"cloud code": "Claude Code"}}', encoding="utf-8")
+            (d / "c.json").write_text('{"replace": {"ay fon": "iPhone 15"}}', encoding="utf-8")
             base = [sys.executable, str(SCRIPTS / "montaj.py"), "--background", str(d / "bg.png"), "--voice",
                     str(d / "v.wav"), "--srt", str(d / "s.srt"), "--corrections", str(d / "c.json")]
             result = subprocess.run([*base, "--preset", "shorts-720p", "--out", str(d / "a.mp4")],

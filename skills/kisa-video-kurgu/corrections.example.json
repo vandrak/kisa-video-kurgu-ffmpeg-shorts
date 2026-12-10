@@ -1,8 +1,9 @@
 {
   "_note": "Copy to corrections.json and grow it. Left side: what the speech-to-text or the script got wrong (any case). Right side: the spelling you want. Whole words or phrases only, longest first.",
   "replace": {
-    "cloud code": "Claude Code",
-    "hyper frames": "HyperFrames",
-    "iyi gün": "İyi Gün"
+    "ay fon": "iPhone",
+    "you tube": "YouTube",
+    "kısa lar": "kısalar",
+    "reels": "Reels"
   }
 }

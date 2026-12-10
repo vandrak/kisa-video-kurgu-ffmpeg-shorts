@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Cut long silences out of a voice recording (or any audio/video) with ffmpeg silencedetect.
 
-Idea after the MIT-licensed remove-silence.py in avenox-studio (Avenox, github.com/avenox-studio/avenoxskills);
-rewritten: audio output, no fixed temp paths, validated input, pure planning functions. Standard library + ffmpeg.
+Audio output, no fixed temp paths, validated input, pure planning functions. Standard library + ffmpeg.
 
     python sessizlik_kes.py voice.wav voice.cut.wav [--db -30] [--min 0.6] [--pad 0.12]
 
