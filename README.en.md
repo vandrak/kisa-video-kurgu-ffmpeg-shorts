@@ -1,30 +1,58 @@
 <img src="docs/img/logo.svg" width="96" alt="kisa-video-kurgu logo">
 
-# kisa-video-kurgu: an agent skill that edits vertical short videos (Shorts, Reels) with ffmpeg
+# kisa-video-kurgu: an agent skill that edits vertical shorts with ffmpeg
 
-[Türkçe](README.md) · English
+English · [Türkçe](README.md)
 
-kisa-video-kurgu is an agent skill and Python command-line tool that turns a background clip or image, a voice recording and a script into a 9:16 short video for YouTube Shorts, Instagram Reels or TikTok. It needs no GPU: everything runs locally on the CPU with ffmpeg. The output has captions in a safe zone, a headline for the first 3 seconds, optional music, -14 LUFS audio and 3 QA frames. It does not generate voice or imagery; it only assembles the files you provide.
+kisa-video-kurgu is an agent skill and Python command-line tool. From a background clip, a voice recording and a script it assembles a 9:16 short for YouTube Shorts, Instagram Reels or TikTok. It needs no GPU and runs locally on ffmpeg. The output has captions inside the platform safe zone, a headline for the first 3 seconds, optional music, -14 LUFS loudness and 3 QA frames. It does not generate voice or footage; it only combines files you give it.
 
-![Background + voice + text → montaj.py → 9:16 video + QA](docs/img/overview.en.svg)
+![Input, prep, montaj.py and output steps](docs/img/overview.en.svg)
 
-## Which agents does it work with?
+## What it does
 
-`SKILL.md` uses the open Agent Skills format, and `kur.py` copies the skill into the folder of Claude Code, Codex CLI, Gemini CLI, OpenCode, Cursor, GitHub Copilot CLI, Antigravity or the shared `~/.agents/skills` path. For agents that do not read skills, `AGENTS.md` carries the same rules. The scripts are tool-independent command-line programs and also work without any agent.
+- **Framing:** crops a landscape source around the centre (`--fit cover`), moves the crop with `--focus-x`, or shows the whole picture over a blurred copy of itself (`--fit blur`).
+- **Word highlight:** `--highlight yellow` tints the word being spoken. Word timing is estimated from letter counts inside each caption, not measured from the audio.
+- **Thumbnail:** `--cover` saves a frame that shows the hook as `.cover.jpg`.
+- **Batch:** `montaj.py batch jobs.json` renders every job in a JSON file. A failed job does not stop the others.
+- **Silence cutting:** `sessizlik_kes.py` removes long pauses from the voice.
+- **Scene-cut listing:** `sahne_algila.py` prints the cut points and the longest shot of a background. The background loops, so one long shot is the safe choice.
+- **Output gate:** ffprobe checks resolution, codec, audio stream and length. A failure gives exit code 3.
+- **Corrections and presets:** a dictionary for brand names and speech-to-text slips, plus ready settings for 720p and 1080p.
 
-## How do I install it?
+![montaj.py terminal output](docs/img/demo.svg)
 
-Requirements: Python 3.8+, and `ffmpeg` plus `ffprobe` with libass on PATH.
+The output above is a real run on a made-up landscape clip and a sine-wave voice.
+
+## Which agents can use it?
+
+`SKILL.md` follows the open Agent Skills format. `kur.py` copies the skill into the folder of the tools below. The folder mapping was written from each tool's documentation and is checked by tests; running the skill inside those tools has not been tried.
+
+| Tool | `--hedef` | User folder | Project folder |
+|---|---|---|---|
+| Claude Code | `claude` | `~/.claude/skills` | `.claude/skills` |
+| Codex CLI | `codex` | `~/.agents/skills` | `.agents/skills` |
+| Gemini CLI | `gemini` | `~/.gemini/skills` | `.gemini/skills` |
+| OpenCode | `opencode` | `~/.config/opencode/skills` | `.opencode/skills` |
+| Cursor | `cursor` | `~/.cursor/skills` | `.cursor/skills` |
+| GitHub Copilot CLI | `copilot` | `~/.copilot/skills` | `.github/skills` |
+| Antigravity | `antigravity` | `~/.gemini/config/skills` | `.agents/skills` |
+| Shared folder | `agents` | `~/.agents/skills` | `.agents/skills` |
+
+For agents that do not read skills, `AGENTS.md` summarises the same rules. The scripts are plain command-line programs and work without any agent.
+
+## Install
+
+You need Python 3.8+ and `ffmpeg` plus `ffprobe` on PATH, built with libass. Nothing else.
 
 ```bash
 git clone https://github.com/vandrak/kisa-video-kurgu-ffmpeg-shorts kisa-video-kurgu
 cd kisa-video-kurgu
-python kur.py --hedef claude,codex      # into your user folder
+python kur.py --hedef claude,codex      # user scope
 ```
 
-`--hedef` accepts `claude`, `codex`, `gemini`, `opencode`, `cursor`, `copilot`, `antigravity`, `agents` and `all`. Add `--proje .` to install into a project, or `--kuru` to print the plan only. An existing skill is left alone unless you pass `--overwrite`; then the old copy moves to a `skills-yedek` folder.
+Add `--proje .` to install into a project, `--kuru` to only print the plan, and use `--hedef all` for every tool. An existing skill is left alone unless you pass `--overwrite`; then the old copy moves to a sibling `skills-yedek` folder.
 
-To install by hand, copy `skills/kisa-video-kurgu` into your agent's skill folder (for example `~/.claude/skills/`). Then tell your agent "edit a short video from this voice and image".
+To install by hand, copy `skills/kisa-video-kurgu` into your tool's skills folder. Then ask your agent to "make a short video from this voice and picture".
 
 ### Installing ffmpeg (libass required)
 
@@ -34,9 +62,9 @@ To install by hand, copy `skills/kisa-video-kurgu` into your agent's skill folde
 | Debian/Ubuntu | `sudo apt install ffmpeg` (ships with libass; otherwise `libass9`) |
 | macOS | `brew install ffmpeg` |
 
-If the tools are not on PATH, set `FFMPEG` and `FFPROBE` to their file paths. `ffmpeg -filters | grep ass` must print a line.
+If the tools are not on PATH, set the `FFMPEG` and `FFPROBE` environment variables to their file paths. `ffmpeg -filters | grep ass` should print one line.
 
-## How do I use it?
+## Quick start
 
 ```bash
 python skills/kisa-video-kurgu/scripts/montaj.py \
@@ -44,58 +72,98 @@ python skills/kisa-video-kurgu/scripts/montaj.py \
   --hook "Short headline" --music music.mp3 --out out/video.mp4
 ```
 
-A `.json` summary, a `.qa.md` checklist and 3 JPEG frames are written next to the video. Pass `--srt voice.srt` instead of `--script` to take timing from a file (e.g. Whisper output).
+Next to the video it writes a `.json` summary, a `.qa.md` checklist and 3 JPEG frames. Pass `--srt voice.srt` instead of `--script` to take timing from a subtitle file (for example from a speech-to-text tool).
 
-Main options:
+A landscape clip at 720p with word highlight and a thumbnail:
 
-- `--size 720x1280` (default `1080x1920`) and `--preset shorts-720p|shorts-1080p|file.json`: an explicit flag beats the preset, the preset beats the default.
-- `--corrections corrections.json`: fixes misspellings in captions and the hook (see `corrections.example.json`).
-- `--music-db` (default -22), `--font` (Arial), `--max-words` (4), `--overwrite`.
-- `scripts/sessizlik_kes.py voice.wav voice.cut.wav`: cuts long silences from the voice.
+```bash
+python montaj.py --background wide.mp4 --voice voice.wav --script script.txt --hook "Headline" \
+  --preset shorts-720p --fit blur --highlight yellow --cover --out out/video.mp4
+```
 
-## How does it work?
+Batch rendering from `jobs.json`:
 
-1. `montaj.py` fits the background into a 9:16 frame, mixes the voice with optional music and normalizes loudness to -14 LUFS.
-2. It burns captions in with libass, keeping 20% free at the bottom and 15% at the right; the headline sits at the top. With `--script`, caption timing is estimated from text length.
-3. An ffprobe gate checks resolution, h264/yuv420p, an audio stream, duration and the audio/video length difference. Any failure gives exit code **3**. Run the gate later with `montaj.py qa video.mp4 --duration 12.5 --size 720x1280`.
+```json
+{
+  "defaults": {"voice": "voice.wav", "preset": "shorts-720p", "highlight": "yellow"},
+  "jobs": [
+    {"background": "a.mp4", "script": "a.txt", "hook": "First", "out": "out/a.mp4"},
+    {"background": "b.mp4", "script": "b.txt", "hook": "Second", "out": "out/b.mp4", "fit": "blur"}
+  ]
+}
+```
+
+```bash
+python montaj.py batch jobs.json
+```
+
+Option names are the long flags with underscores (`music_db`, `focus_x`). Relative file names are resolved against the folder of the JSON file.
+
+## Command reference
+
+| Option | Meaning | Default |
+|---|---|---|
+| `--background`, `--voice` | Background (video or still) and voice; the voice sets the length | required |
+| `--script` / `--srt` | Text (timing estimated) or SRT (timing from the file) | one required |
+| `--out` | Output `.mp4` | required |
+| `--hook` | Headline at the top for the first 3 seconds | none |
+| `--music`, `--music-db` | Looped music and its level | none, -22 dB |
+| `--size`, `--preset` | `1080x1920` or `720x1280`; `shorts-1080p`, `shorts-720p` or a JSON file | 1080x1920 |
+| `--fit`, `--focus-x`, `--focus-y` | `cover` or `blur`; crop position 0..1 | cover, 0.5, 0.5 |
+| `--highlight` | `yellow`, `green`, `cyan`, `orange`, `pink` or `#RRGGBB` | off |
+| `--cover` | Writes `<out>.cover.jpg` | off |
+| `--corrections` | JSON that fixes spellings in captions and hook (`corrections.example.json`) | none |
+| `--font`, `--max-words`, `--overwrite` | Font, most words per caption, replace existing files | Arial, 4 |
+| `batch jobs.json` | Batch rendering | |
+| `qa video.mp4 --duration 12.5` | Runs the output gate on an existing file | |
+
+An explicit flag beats the preset, and the preset beats the default. Exit codes: 0 success, 1 error, 2 invalid option, 3 video rendered but failed the output gate.
+
+Helper scripts:
+
+- `sessizlik_kes.py voice.wav voice.cut.wav [--db -30] [--min 0.6] [--pad 0.12]` cuts silences. If you use an SRT, transcribe the trimmed file.
+- `sahne_algila.py clip.mp4 [--threshold 0.3] [--json]` prints cut times and the longest shot.
+
+## How it works
+
+1. `montaj.py` fits the background to a 9:16 frame, mixes the voice with optional music and brings the result to -14 LUFS.
+2. It burns captions in with libass. 20% stays free at the bottom and 15% on the right; the hook sits at the top.
+3. An ffprobe gate checks resolution, h264/yuv420p, audio stream, length and the audio/video length difference. Any failure gives exit code 3.
 
 ## Limits
 
-- With `--script`, caption timing is estimated from text length, not measured from audio.
-- One background, no scene transitions.
+- With `--script`, caption and word-highlight timing is estimated from text length. For accurate timing, turn the voice into an SRT and pass `--srt`; the word highlight is still spread by estimate inside each caption.
+- One background only, no scene transitions. It does not track the speaker; set `--focus-x` by hand.
 - If the font is missing, libass picks another one.
-- No upload or posting.
-- Rights to footage, voice and music are your responsibility.
-- Tested on Windows with Python 3.14; not tried on macOS or Linux.
+- It never uploads or posts anything.
+- You are responsible for the rights to footage, voice and music.
+- Tried on Windows with Python 3.14; not tried on macOS or Linux.
 
 ## FAQ
 
-### Can I edit a short video without a GPU?
-Yes. Rendering runs on the CPU through ffmpeg. You only need ffmpeg built with libass and Python 3.8+.
+### Can I make short videos without a GPU?
+Yes. Everything runs on the CPU through ffmpeg.
+
+### Can it turn a landscape video into a vertical one?
+`--fit cover` crops around the centre, and a value such as `--focus-x 0.2` slides the crop window. `--fit blur` keeps the whole picture over a blurred background without cropping.
 
 ### How is caption timing decided?
-With `--script`, timing is estimated from text length. For tighter timing, transcribe the voice to SRT with any transcription tool and pass it with `--srt`.
+With `--script` it is estimated from text length. For better timing, turn the voice into an SRT with a transcription tool and pass `--srt`. The skill does not require any transcription tool.
 
-### Which AI coding agents can use it?
-`kur.py` has ready folder mappings for Claude Code, Codex CLI, Gemini CLI, OpenCode, Cursor, GitHub Copilot CLI and Antigravity. For other tools, copy the skill folder yourself or point the agent at `AGENTS.md`.
-
-### Can it render 720p?
-Yes: pass `--size 720x1280` or `--preset shorts-720p`. The default is 1080x1920.
-
-### Does it upload the video for me?
-No. The tool never uploads or posts anything; publishing and the rights to the material are up to you.
+### Does it upload the video?
+No. The tool never uploads anything.
 
 ## Tests
 
 ```bash
-python -m unittest discover -s tests
+python -X utf8 -m unittest discover -s tests
 ```
 
-Tests that need ffmpeg are skipped when it is missing.
+Tests that need ffmpeg are skipped when it is missing. Release history: [CHANGELOG.md](CHANGELOG.md).
 
-## Credits
+## Author
 
-The silence cut, corrections dictionary and preset ideas are adapted from the MIT-licensed [avenoxskills](https://github.com/avenox-studio/avenoxskills); the code is rewritten (see `NOTICE.md`).
+[Süleyman Arif Gürü](https://www.sektorpostasi.com/yazarlar/suleyman-arif-guru/), digital marketing and SEO specialist. He publishes at [Sektör Postası](https://www.sektorpostasi.com/); more tools at [github.com/vandrak](https://github.com/vandrak).
 
 ## License
 
