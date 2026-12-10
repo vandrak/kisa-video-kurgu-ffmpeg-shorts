@@ -1,6 +1,8 @@
 ---
 name: kisa-video-kurgu
 description: "Produces 9:16 short videos locally: hook, short script, captions in a safe zone, background music and QA frames, assembled with ffmpeg on CPU. Triggers: make a short video, edit a UGC clip, vertical video with captions, kısa video hazırla, dikey video kurgula, reels veya shorts montajı."
+metadata:
+  version: "1.0.0"
 ---
 
 # Short-video assembly
@@ -30,8 +32,13 @@ python montaj.py --background bg.mp4 --voice voice.wav --script script.txt \
 
 It writes the `.mp4`, a `.json` summary, three QA frames and a `.qa.md` checklist. Loudness target is -14 LUFS.
 Size: 1080x1920 by default; `--size 720x1280` (or `--preset shorts-720p`) for a lighter file. An explicit flag beats the preset.
+Framing: `--fit cover` (default) fills the frame and crops; `--focus-x 0..1` / `--focus-y 0..1` choose which part of a wide or tall source survives (0.5 = centre). `--fit blur` keeps the whole picture over a blurred copy of itself, the safe choice for landscape clips with the subject off-centre.
+Captions: `--highlight yellow` (or `green|cyan|orange|pink|#RRGGBB`) tints the word being spoken. Word timing is estimated inside each caption, so it follows the voice only as well as the caption timing does (best with `--srt`).
+Thumbnail: `--cover` also writes `<out>.cover.jpg`, a frame taken while the hook is on screen.
 Spelling: `--corrections corrections.json` (see `corrections.example.json`) fixes brand names and speech-to-text slips in captions and hook.
 Long pauses in the voice: run `scripts/sessizlik_kes.py voice.wav voice.cut.wav` first, then use the trimmed file (and transcribe the trimmed file if you use `--srt`).
+Many videos: `python montaj.py batch jobs.json` renders every job in a JSON file (`{"defaults": {...}, "jobs": [{...}]}`, option names with underscores, relative paths relative to the JSON file). A failed job does not stop the rest; the exit code is 1 if any job failed.
+Choosing a background: `scripts/sahne_algila.py clip.mp4` lists scene cuts and the longest single shot. montaj loops a short background, so prefer one long shot over a clip that cuts every second.
 Safe zone (built in): captions keep 20% free at the bottom and 15% at the right for platform buttons; the hook sits at the top. Do not move text outside it.
 With `--script`, caption timing is estimated from text length. If a transcription tool is available, make an SRT, fix its words against the script and pass `--srt voice.srt` instead of `--script`.
 

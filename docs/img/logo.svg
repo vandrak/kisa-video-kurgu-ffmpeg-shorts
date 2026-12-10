@@ -1,5 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" font-family="Segoe UI,Helvetica,Arial,sans-serif" role="img" aria-label="kisa-video-kurgu logo">
 <title>kisa-video-kurgu logo</title>
 <rect width="256" height="256" rx="48" fill="#0d1117"/>
-<g stroke="#f78166" stroke-width="14" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="76" y="40" width="104" height="176" rx="18"/><path d="M112 94v52l40-26zM96 176h64"/></g>
+<g stroke="#f78166" stroke-width="14" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="76" y="40" width="104" height="176" rx="18"/><path d="M112 82v44l36-22z"/></g>
+<g stroke-width="12" stroke-linecap="round"><path d="M100 168h26" stroke="#e6edf3"/><path d="M136 168h20" stroke="#f78166"/></g>
 </svg>
