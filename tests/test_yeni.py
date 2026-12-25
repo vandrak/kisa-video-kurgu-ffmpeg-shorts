@@ -4,11 +4,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPTS = Path(__file__).parents[1] / "skills/kisa-video-kurgu/scripts"
 sys.path.insert(0, str(SCRIPTS))
+import montaj as montaj_module  # noqa: E402
+import sessizlik_kes  # noqa: E402
 from montaj import ass_color, build_ass, frame_filter, job_to_argv, word_spans  # noqa: E402
 from sahne_algila import parse_cuts, shots  # noqa: E402
 
@@ -75,6 +79,12 @@ class JobTest(unittest.TestCase):
         self.assertNotIn("--highlight", argv)
         with self.assertRaises(ValueError):
             job_to_argv({"--evil": "x"}, "/work")
+
+    def test_words_json_is_a_resolved_path_option(self):
+        argv = job_to_argv({"words_json": "words.json", "out": "o.mp4"}, "/work")
+        self.assertEqual(argv[argv.index("--words-json") + 1], str(Path("/work") / "words.json"))
+        argv = job_to_argv({"words_json": "words.json", "duck": True, "out": "o.mp4"}, "/work")
+        self.assertIn("--duck", argv)
 
 
 class SceneTest(unittest.TestCase):
@@ -146,6 +156,123 @@ class EndToEndTest(unittest.TestCase):
             empty = subprocess.run([sys.executable, str(SCRIPTS / "montaj.py"), "batch", str(d / "empty.json")],
                                    capture_output=True)
             self.assertEqual(empty.returncode, 1)
+
+
+class FiltersCacheTest(unittest.TestCase):
+    def test_filters_listing_is_cached_per_ffmpeg_binary(self):
+        calls = []
+
+        def fake_run(command, **kwargs):
+            calls.append(command)
+            return subprocess.CompletedProcess(command, 0, stdout=f" T.. ass V->V run {len(calls)}\n", stderr="")
+
+        with mock.patch.object(montaj_module.subprocess, "run", side_effect=fake_run):
+            montaj_module._FILTERS_CACHE.clear()
+            try:
+                first = montaj_module.ffmpeg_filters("ffmpeg-a")
+                second = montaj_module.ffmpeg_filters("ffmpeg-a")
+                third = montaj_module.ffmpeg_filters("ffmpeg-b")
+            finally:
+                montaj_module._FILTERS_CACHE.clear()
+        self.assertEqual(first, second)
+        self.assertNotEqual(second, third)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0], ["ffmpeg-a", "-hide_banner", "-filters"])
+
+
+class SilenceGraphFileTest(unittest.TestCase):
+    def test_400_plus_cuts_graph_exceeds_25k_and_travels_in_a_file(self):
+        keeps = [(index * 0.24, index * 0.24 + 0.12) for index in range(420)]
+        graph = sessizlik_kes.build_graph(keeps)
+        self.assertGreater(len(graph), 25000)
+        self.assertIn("concat=n=420", graph)
+        command = sessizlik_kes.filter_command("ffmpeg", Path("in.wav"), Path("out.wav"), Path("graph.txt"),
+                                               ["-c:a", "pcm_s16le"], flag="-filter_complex_script")
+        self.assertIn("-filter_complex_script", command)
+        self.assertEqual(command[command.index("-filter_complex_script") + 1], "graph.txt")
+        self.assertNotIn(graph, command)
+        self.assertEqual(command[-1], "out.wav")
+
+    def test_filter_file_flag_picks_ffmpeg_7_syntax_or_legacy(self):
+        def fake_run(command, **kwargs):
+            version = "ffmpeg version 9.1-full_build" if "new" in command[0] else "ffmpeg version 6.1.1"
+            return subprocess.CompletedProcess(command, 0, stdout=version, stderr="")
+
+        with mock.patch.object(sessizlik_kes.subprocess, "run", side_effect=fake_run):
+            self.assertEqual(sessizlik_kes.filter_file_flag("new-ffmpeg"), "-/filter_complex")
+            self.assertEqual(sessizlik_kes.filter_file_flag("old-ffmpeg"), "-filter_complex_script")
+
+
+@unittest.skipUnless(HAS_FFMPEG, "ffmpeg not installed")
+class BatchWorkersTest(unittest.TestCase):
+    def make_jobs(self, d):
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=teal:s=640x360",
+                        "-frames:v", "1", str(d / "bg.png")], check=True)
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f=300:d=5",
+                        str(d / "v.wav")], check=True)
+        (d / "s.txt").write_text("Kısa bir deneme cümlesi burada. İkinci cümle devam ediyor.", encoding="utf-8")
+        jobs = {"defaults": {"background": "bg.png", "voice": "v.wav", "script": "s.txt",
+                             "preset": "shorts-720p"},
+                "jobs": [{"out": "out/one.mp4"}, {"out": "out/two.mp4"},
+                         {"out": "out/three.mp4"}, {"out": "out/four.mp4"}]}
+        path = d / "jobs.json"
+        path.write_text(json.dumps(jobs), encoding="utf-8")
+        return path
+
+    def run_batch(self, d, jobs, workers, out_prefix):
+        data = json.loads(jobs.read_text(encoding="utf-8"))
+        for index, job in enumerate(data["jobs"], 1):
+            job["out"] = f"{out_prefix}/v{index}.mp4"
+        run_jobs = d / f"jobs-{out_prefix}.json"
+        run_jobs.write_text(json.dumps(data), encoding="utf-8")
+        started = time.perf_counter()
+        done = subprocess.run([sys.executable, str(SCRIPTS / "montaj.py"), "batch", str(run_jobs),
+                               "--workers", str(workers)], capture_output=True, text=True, encoding="utf-8")
+        elapsed = time.perf_counter() - started
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("4 of 4 videos rendered cleanly", done.stdout)
+        for index in range(1, 5):
+            info = json.loads((d / out_prefix / f"v{index}.json").read_text(encoding="utf-8"))
+            self.assertTrue(all(item["ok"] for item in info["qa_gate"]), info["qa_gate"])
+        return elapsed
+
+    def test_workers_two_is_faster_and_all_four_pass_qa(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            jobs = self.make_jobs(d)
+            ratios, details = [], []
+            for attempt in range(3):  # wall-clock can be noisy on a busy machine; best of three paired runs
+                sequential = self.run_batch(d, jobs, 1, f"seq{attempt}")
+                parallel = self.run_batch(d, jobs, 2, f"par{attempt}")
+                ratios.append(sequential / parallel)
+                details.append(f"attempt {attempt + 1}: workers=1 {sequential:.2f}s vs workers=2 {parallel:.2f}s")
+                if ratios[-1] >= 1.4:
+                    break
+            self.assertGreaterEqual(max(ratios), 1.4, "; ".join(details))
+            bad = subprocess.run([sys.executable, str(SCRIPTS / "montaj.py"), "batch", str(jobs),
+                                  "--workers", "0"], capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(bad.returncode, 2)
+
+
+@unittest.skipUnless(HAS_FFMPEG, "ffmpeg not installed")
+class ManyCutsEndToEndTest(unittest.TestCase):
+    def test_sessizlik_kes_handles_420_cuts_without_command_line_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f=300:d=0.12",
+                            "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono:d=0.12", "-filter_complex",
+                            "[0][1]concat=n=2:v=0:a=1,aloop=loop=419:size=10584[a]", "-map", "[a]",
+                            str(d / "in.wav")], check=True)
+            done = subprocess.run([sys.executable, str(SCRIPTS / "sessizlik_kes.py"), str(d / "in.wav"),
+                                   str(d / "out.wav"), "--min", "0.08", "--pad", "0"],
+                                  capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("420 speech parts", done.stdout)
+            self.assertTrue((d / "out.wav").is_file())
+            seconds = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                                            "-of", "csv=p=0", str(d / "out.wav")],
+                                           capture_output=True, text=True).stdout)
+            self.assertAlmostEqual(seconds, 50.4, delta=0.5)
 
 
 if __name__ == "__main__":

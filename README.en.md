@@ -1,4 +1,5 @@
 <img src="docs/img/logo.svg" width="96" alt="kisa-video-kurgu logo">
+![Python stdlib](https://img.shields.io/badge/python-3.9%20%2B%20stdlib-3776AB) ![FFmpeg](https://img.shields.io/badge/ffmpeg-CPU%20only-007808) [![Release](https://img.shields.io/github/v/release/vandrak/kisa-video-kurgu-ffmpeg-shorts)](https://github.com/vandrak/kisa-video-kurgu-ffmpeg-shorts/releases) ![License](https://img.shields.io/badge/license-MIT-green)
 
 # kisa-video-kurgu: an agent skill that edits vertical shorts with ffmpeg
 
@@ -11,10 +12,11 @@ kisa-video-kurgu is an agent skill and Python command-line tool. From a backgrou
 ## What it does
 
 - **Framing:** crops a landscape source around the centre (`--fit cover`), moves the crop with `--focus-x`, or shows the whole picture over a blurred copy of itself (`--fit blur`).
-- **Word highlight:** `--highlight yellow` tints the word being spoken. Word timing is estimated from letter counts inside each caption, not measured from the audio.
+- **Word highlight:** `--highlight yellow` tints the word being spoken. Pass `--words-json words.json` (Whisper `segments[].words[]` or a flat `[{"word","start","end"}]` list) to use each word's real start and end time (`timing: "words_json"`); otherwise timing is estimated from letter counts inside each caption.
+- **Music ducking:** `--duck` with `--music` uses ffmpeg `sidechaincompress` to lower the music automatically while the voice speaks.
 - **Thumbnail:** `--cover` saves a frame that shows the hook as `.cover.jpg`.
-- **Batch:** `montaj.py batch jobs.json` renders every job in a JSON file. A failed job does not stop the others.
-- **Silence cutting:** `sessizlik_kes.py` removes long pauses from the voice.
+- **Batch:** `montaj.py batch jobs.json [--workers N]` renders every job in a JSON file, sequentially or with N parallel workers, and caches `ffmpeg -filters` in-process. A failed job does not stop the others.
+- **Silence cutting:** `sessizlik_kes.py` removes long pauses from the voice; the filtergraph is passed in a temporary file so hundreds of cuts stay clear of command-line limits.
 - **Scene-cut listing:** `sahne_algila.py` prints the cut points and the longest shot of a background. The background loops, so one long shot is the safe choice.
 - **Output gate:** ffprobe checks resolution, codec, audio stream and length. A failure gives exit code 3.
 - **Corrections and presets:** a dictionary for brand names and speech-to-text slips, plus ready settings for 720p and 1080p.
@@ -94,27 +96,27 @@ Batch rendering from `jobs.json`:
 ```
 
 ```bash
-python montaj.py batch jobs.json
+python montaj.py batch jobs.json --workers 2
 ```
 
-Option names are the long flags with underscores (`music_db`, `focus_x`). Relative file names are resolved against the folder of the JSON file.
+Option names are the long flags with underscores (`music_db`, `focus_x`). Relative file names are resolved against the folder of the JSON file. `--workers` defaults to 1.
 
 ## Command reference
 
 | Option | Meaning | Default |
 |---|---|---|
 | `--background`, `--voice` | Background (video or still) and voice; the voice sets the length | required |
-| `--script` / `--srt` | Text (timing estimated) or SRT (timing from the file) | one required |
+| `--script` / `--srt` / `--words-json` | Text (timing estimated), SRT (timing from the file) or Whisper/flat word-timing JSON | one required |
 | `--out` | Output `.mp4` | required |
 | `--hook` | Headline at the top for the first 3 seconds | none |
-| `--music`, `--music-db` | Looped music and its level | none, -22 dB |
+| `--music`, `--music-db`, `--duck` | Looped music, its level and automatic ducking under the voice | none, -22 dB, off |
 | `--size`, `--preset` | `1080x1920` or `720x1280`; `shorts-1080p`, `shorts-720p` or a JSON file | 1080x1920 |
 | `--fit`, `--focus-x`, `--focus-y` | `cover` or `blur`; crop position 0..1 | cover, 0.5, 0.5 |
 | `--highlight` | `yellow`, `green`, `cyan`, `orange`, `pink` or `#RRGGBB` | off |
 | `--cover` | Writes `<out>.cover.jpg` | off |
 | `--corrections` | JSON that fixes spellings in captions and hook (`corrections.example.json`) | none |
 | `--font`, `--max-words`, `--overwrite` | Font, most words per caption, replace existing files | Arial, 4 |
-| `batch jobs.json` | Batch rendering | |
+| `batch jobs.json [--workers N]` | Batch rendering; N parallel workers (default 1) | |
 | `qa video.mp4 --duration 12.5` | Runs the output gate on an existing file | |
 
 An explicit flag beats the preset, and the preset beats the default. Exit codes: 0 success, 1 error, 2 invalid option, 3 video rendered but failed the output gate.
@@ -132,7 +134,7 @@ Helper scripts:
 
 ## Limits
 
-- With `--script`, caption and word-highlight timing is estimated from text length. For accurate timing, turn the voice into an SRT and pass `--srt`; the word highlight is still spread by estimate inside each caption.
+- With `--script`, caption and word-highlight timing is estimated from text length. For accurate timing, turn the voice into an SRT and pass `--srt`, or pass word timestamps with `--words-json`; the highlight is still spread by estimate inside each caption when neither is given.
 - One background only, no scene transitions. It does not track the speaker; set `--focus-x` by hand.
 - If the font is missing, libass picks another one.
 - It never uploads or posts anything.

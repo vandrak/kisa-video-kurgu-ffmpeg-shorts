@@ -2,6 +2,17 @@
 
 Biçim [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) ile uyumludur. · Format follows Keep a Changelog.
 
+## [1.1.0] - 2026-12-25
+
+### Eklendi · Added
+- `montaj.py --words-json ses.json`: Whisper (`segments[].words[]`) ya da düz `[{"word","start","end"}]` kelime zamanlamasını okur; `--highlight` gerçek kelime başlangıç/bitişleriyle yazılır ve özet `"timing": "words_json"` olur. · Reads Whisper or flat word timestamps for exact highlight timing.
+- `montaj.py --duck`: müzik varken `sidechaincompress=threshold=0.03:ratio=6:attack=25:release=350` ile konuşma sırasında müziği otomatik kısar; özet `"duck"` alanı. · Sidechain music ducking.
+- `montaj.py batch --workers N`: `ThreadPoolExecutor` ile N videoyu paralel render eder (varsayılan 1); `ffmpeg -filters` çıktısı süreç içinde önbelleklenir. · Parallel batch rendering and cached filter listing.
+- `sessizlik_kes.py`: filtre grafı geçici dosyaya yazılıp ffmpeg'e `-/filter_complex` (FFmpeg 7+) ya da eski sürümlerde `-filter_complex_script` ile verilir; 20K/32K komut satırı sınırı kalkar. · Filtergraph passed in a file, removing the command-line length limit.
+
+### Değişti · Changed
+- `batch` iş durum satırları işler bittikten sonra sırayla basılır; hata kodu davranışı aynıdır.
+
 ## [1.0.0] - 2026-12-10
 
 İlk açık sürüm. · First public release.

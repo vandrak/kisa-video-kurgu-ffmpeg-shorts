@@ -1,4 +1,5 @@
 <img src="docs/img/logo.svg" width="96" alt="kisa-video-kurgu logo">
+![Python stdlib](https://img.shields.io/badge/python-3.9%20%2B%20stdlib-3776AB) ![FFmpeg](https://img.shields.io/badge/ffmpeg-CPU%20only-007808) [![Release](https://img.shields.io/github/v/release/vandrak/kisa-video-kurgu-ffmpeg-shorts)](https://github.com/vandrak/kisa-video-kurgu-ffmpeg-shorts/releases) ![License](https://img.shields.io/badge/license-MIT-green)
 
 # kisa-video-kurgu: ffmpeg ile dikey kısa video (Shorts, Reels) kurgulayan ajan skill'i
 
@@ -11,10 +12,11 @@ kisa-video-kurgu, bir arka plan görüntüsü, bir ses kaydı ve metinden 9:16 o
 ## Neler yapar?
 
 - **Kadraj:** Yatay kaynağı ortadan kırpar (`--fit cover`), kırpma noktasını `--focus-x` ile kaydırır ya da görüntünün tamamını bulanık bir kopyanın üstünde gösterir (`--fit blur`).
-- **Kelime vurgusu:** `--highlight yellow` konuşulan kelimeyi renklendirir. Kelime zamanlaması her altyazı içinde harf sayısına göre tahmin edilir, sesten ölçülmez.
+- **Kelime vurgusu:** `--highlight yellow` konuşulan kelimeyi renklendirir. `--words-json ses.json` verilirse Whisper (`segments[].words[]`) ya da düz `[{"word","start","end"}]` zamanlamasıyla gerçek kelime başlangıç ve bitişleri kullanılır (`timing: "words_json"`); yoksa kelime zamanlaması her altyazı içinde harf sayısına göre tahmin edilir.
+- **Müzik ducking:** `--duck` müzik varken ffmpeg `sidechaincompress` ile müziği konuşma anında otomatik kısar.
 - **Kapak karesi:** `--cover` başlığın göründüğü bir kareyi `.cover.jpg` olarak kaydeder.
-- **Toplu işleme:** `montaj.py batch jobs.json` bir JSON dosyasındaki bütün işleri sırayla çalıştırır. Hatalı iş diğerlerini durdurmaz.
-- **Sessizlik kesme:** `sessizlik_kes.py` sesteki uzun boşlukları atar.
+- **Toplu işleme:** `montaj.py batch jobs.json [--workers N]` işleri sırayla ya da N paralel işçiyle çalıştırır; `ffmpeg -filters` çıktısı süreç içinde önbelleklenir. Hatalı iş diğerlerini durdurmaz.
+- **Sessizlik kesme:** `sessizlik_kes.py` sesteki uzun boşlukları atar; filtre grafı geçici dosyayla verilir, yüzlerce kesim komut satırı sınırına takılmaz.
 - **Sahne kesimi listesi:** `sahne_algila.py` bir arka planın kesim noktalarını ve en uzun planını gösterir. Arka plan döngüye alındığı için uzun tek plan güvenlidir.
 - **Çıktı kapısı:** ffprobe çözünürlüğü, codec'i, ses akışını ve süreyi denetler. Tutmazsa çıkış kodu 3 olur.
 - **Düzeltme sözlüğü ve ön ayarlar:** Marka adları ve konuşmadan metne çeviri hataları için sözlük, 720p ve 1080p için hazır ayarlar.
@@ -94,27 +96,27 @@ Toplu işleme için `jobs.json`:
 ```
 
 ```bash
-python montaj.py batch jobs.json
+python montaj.py batch jobs.json --workers 2
 ```
 
-Seçenek adları uzun bayrakların alt çizgili hâlidir (`music_db`, `focus_x`). Göreli dosya adları JSON dosyasının klasörüne göre çözülür.
+Seçenek adları uzun bayrakların alt çizgili hâlidir (`music_db`, `focus_x`). Göreli dosya adları JSON dosyasının klasörüne göre çözülür. `--workers` varsayılan 1'dir.
 
 ## Komut referansı
 
 | Seçenek | Anlamı | Varsayılan |
 |---|---|---|
 | `--background`, `--voice` | Arka plan (video ya da görsel) ve ses; süreyi ses belirler | zorunlu |
-| `--script` / `--srt` | Metin (zamanlama tahmin edilir) ya da SRT (zamanlama dosyadan) | biri zorunlu |
+| `--script` / `--srt` / `--words-json` | Metin (zamanlama tahmin edilir), SRT (zamanlama dosyadan) ya da Whisper/düz kelime zamanlamalı JSON | biri zorunlu |
 | `--out` | Çıktı `.mp4` | zorunlu |
 | `--hook` | İlk 3 saniyede üstte görünen başlık | yok |
-| `--music`, `--music-db` | Döngüye alınan müzik ve seviyesi | yok, -22 dB |
+| `--music`, `--music-db`, `--duck` | Döngüye alınan müzik, seviyesi ve konuşmada otomatik kısma | yok, -22 dB, kapalı |
 | `--size`, `--preset` | `1080x1920` ya da `720x1280`; `shorts-1080p`, `shorts-720p` ya da JSON dosyası | 1080x1920 |
 | `--fit`, `--focus-x`, `--focus-y` | `cover` ya da `blur`; kırpma konumu 0..1 | cover, 0.5, 0.5 |
 | `--highlight` | `yellow`, `green`, `cyan`, `orange`, `pink` ya da `#RRGGBB` | kapalı |
 | `--cover` | `<çıktı>.cover.jpg` yazar | kapalı |
 | `--corrections` | Altyazı ve başlıktaki yazımları düzelten JSON (`corrections.example.json`) | yok |
 | `--font`, `--max-words`, `--overwrite` | Yazı tipi, altyazı başına en çok kelime, var olanın üstüne yaz | Arial, 4 |
-| `batch jobs.json` | Toplu işleme | |
+| `batch jobs.json [--workers N]` | Toplu işleme; N işçiyle paralel render (varsayılan 1) | |
 | `qa video.mp4 --duration 12.5` | Çıktı kapısını var olan bir dosyada çalıştırır | |
 
 Açık bayrak ön ayardan, ön ayar varsayılandan üstündür. Çıkış kodları: 0 başarılı, 1 hata, 2 geçersiz seçenek, 3 video üretildi ama çıktı kapısından geçemedi.
@@ -137,7 +139,7 @@ Yardımcı betikler:
 - Yazı tipi sistemde yoksa libass başka bir tip seçer.
 - Paylaşım veya yükleme yapmaz.
 - Görsel, ses ve müzik hakları sizin sorumluluğunuzdadır.
-- Windows üzerinde Python 3.14 ile denendi; macOS ve Linux'ta denenmedi.
+- Windows üzerinde Python 3.14 ile denendi; macOS ve Linux'ta denemedi.
 
 ## Sık sorulan sorular
 

@@ -12,9 +12,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
-
-MAX_GRAPH = 20000  # characters; Windows limits a command line to about 32k
 
 
 def parse_silences(log):
@@ -60,6 +59,21 @@ def build_graph(keeps):
     return "".join(parts) + f"{labels}concat=n={len(keeps)}:v=0:a=1[a]"
 
 
+def filter_file_flag(ffmpeg):
+    """Flag that makes ffmpeg read a filtergraph from a file. FFmpeg 7+ replaced -filter_complex_script with -/filter_complex."""
+    done = subprocess.run([ffmpeg, "-version"], capture_output=True, text=True, errors="replace")
+    match = re.search(r"ffmpeg version n?(\d+)", done.stdout or "")
+    if match:
+        return "-/filter_complex" if int(match.group(1)) >= 7 else "-filter_complex_script"
+    return "-/filter_complex" if "-/filter_complex" in (done.stdout or "") else "-filter_complex_script"
+
+
+def filter_command(ffmpeg, source, out, graph_path, codec, flag=None):
+    """ffmpeg argv that reads the filtergraph from a file, so its length never hits the command-line limit."""
+    return [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(source),
+            flag or filter_file_flag(ffmpeg), str(graph_path), "-map", "[a]", *codec, str(out)]
+
+
 def run(args):
     ffmpeg, ffprobe = (shutil.which(t) for t in ("ffmpeg", "ffprobe"))
     if not (ffmpeg and ffprobe):
@@ -87,13 +101,13 @@ def run(args):
     kept = sum(high - low for low, high in keeps)
     print(f"{len(silences)} silences, {len(keeps)} speech parts: {duration:.1f}s -> {kept:.1f}s")
     graph = build_graph(keeps)
-    if len(graph) > MAX_GRAPH:
-        raise RuntimeError("too many cuts for one command; raise --min or --db")
     out.parent.mkdir(parents=True, exist_ok=True)
     codec = ["-c:a", "pcm_s16le"] if out.suffix.lower() == ".wav" else ["-c:a", "aac", "-b:a", "192k"]
-    done = subprocess.run([ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(source),
-                           "-filter_complex", graph, "-map", "[a]", *codec, str(out)],
-                          capture_output=True, text=True, encoding="utf-8", errors="replace")
+    with tempfile.TemporaryDirectory(dir=out.parent, prefix=".sessizlik-") as work:
+        graph_path = Path(work, "graph.txt").resolve()
+        graph_path.write_text(graph, encoding="utf-8")
+        done = subprocess.run(filter_command(ffmpeg, source, out, graph_path, codec),
+                              capture_output=True, text=True, encoding="utf-8", errors="replace")
     if done.returncode:
         raise RuntimeError(f"ffmpeg failed: {done.stderr.strip()[-500:]}")
     print(out)

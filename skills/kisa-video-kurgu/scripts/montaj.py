@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Vertical short-video assembly with ffmpeg: background, voice, captions, hook, music. No GPU needed."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -8,9 +9,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
-__version__ = "1.0.0"
+import math
+__version__ = "1.1.0"
 
 # ASS script resolution. libass scales captions to the real video size, so this stays 1080x1920.
 WIDTH, HEIGHT = 1080, 1920
@@ -90,6 +93,81 @@ def parse_srt(text, duration):
     return captions
 
 
+def parse_words(data):
+    """[(word, start, end)] from Whisper ({"segments": [{"words": [...]}]}) or a flat word list."""
+    if isinstance(data, dict):
+        segments = data.get("segments")
+        if not isinstance(segments, list):
+            raise ValueError('words JSON object needs a "segments" list')
+        raw = []
+        for segment in segments:
+            if not isinstance(segment, dict):
+                raise ValueError("each segment must be an object")
+            words = segment.get("words")
+            if words is None:
+                continue
+            if not isinstance(words, list):
+                raise ValueError('"words" in a segment must be a list')
+            raw.extend(words)
+    elif isinstance(data, list):
+        raw = data
+    else:
+        raise ValueError("words JSON must be a list or an object with segments")
+    result = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise ValueError(f"word entry must be an object, got {item!r}")
+        text = item.get("word", item.get("text"))
+        start, end = item.get("start"), item.get("end")
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError(f"word entry needs a non-empty 'word': {item!r}")
+        if any(isinstance(value, bool) or not isinstance(value, (int, float)) for value in (start, end)):
+            raise ValueError(f"word entry needs numeric 'start' and 'end': {item!r}")
+        if not (math.isfinite(start) and math.isfinite(end) and end >= start):  # NaN also fails this test
+            raise ValueError(f"word ends before it starts: {item!r}")
+        result.append((text.strip(), float(start), float(end)))
+    if not result:
+        raise ValueError("no timed words found")
+    return result
+
+
+def load_words(path):
+    """Read a Whisper or flat word-timing JSON file (UTF-8, optional BOM)."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise ValueError(f"{path}: {error}") from None
+    return parse_words(data)
+
+
+def words_to_captions(words, max_words=4, duration=None):
+    """Group timed words into captions of at most max_words, breaking at clause punctuation.
+    Each caption is (start, end, text, spans) with spans [(word_start, word_end, word)]."""
+    captions, current = [], []
+
+    def flush():
+        if not current:
+            return
+        start, end = current[0][1], current[-1][2]
+        if duration is not None:
+            start, end = min(start, duration), min(end, duration)
+        if end > start:
+            text = " ".join(word for word, _low, _high in current)
+            spans = [(low, min(high, duration) if duration is not None else high, word)
+                     for word, low, high in current]
+            captions.append((start, end, text, spans))
+        current.clear()
+
+    for word, start, end in words:
+        if duration is not None and start >= duration:
+            break
+        current.append((word, start, end))
+        if len(current) >= max_words or re.search(r"[.!?…,;:]$", word.rstrip("\"'»”’)]}")):
+            flush()
+    flush()
+    return captions
+
+
 def ass_time(seconds):
     centis = round(seconds * 100)
     return f"{centis // 360000}:{centis // 6000 % 60:02}:{centis // 100 % 60:02}.{centis % 100:02}"
@@ -126,8 +204,9 @@ def build_ass(captions, hook, duration, font, highlight=None):
                                  right=int(WIDTH * 0.15), bottom=int(HEIGHT * 0.20))
     color = ass_color(highlight) if highlight else None
     events = []
-    for start, end, text in captions:
-        spans = word_spans(start, end, text) if color else []
+    for caption in captions:
+        start, end, text = caption[:3]
+        spans = (caption[3] if len(caption) > 3 else word_spans(start, end, text)) if color else []
         if len(spans) < 2:  # one word, or highlight off: the caption stays still
             events.append((start, end, "Caption", ass_text(text)))
             continue
@@ -224,8 +303,21 @@ def frame_filter(width, height, fit="cover", focus=(0.5, 0.5)):
     return f"[0:v]scale={width}:{height}:force_original_aspect_ratio=increase,{cropped}[base];"
 
 
+_FILTERS_CACHE = {}
+_FILTERS_LOCK = threading.Lock()
+
+
+def ffmpeg_filters(ffmpeg):
+    """`ffmpeg -filters` output, cached per binary for the life of the process so batch jobs reuse it."""
+    with _FILTERS_LOCK:
+        if ffmpeg not in _FILTERS_CACHE:
+            done = subprocess.run([ffmpeg, "-hide_banner", "-filters"], capture_output=True, text=True)
+            _FILTERS_CACHE[ffmpeg] = done.stdout or ""
+        return _FILTERS_CACHE[ffmpeg]
+
+
 def ffmpeg_command(background, voice, music, out, duration, music_db, ass_path, size=DEFAULT_SIZE,
-                   platform=None, ffmpeg="ffmpeg", fit="cover", focus=(0.5, 0.5)):
+                   platform=None, ffmpeg="ffmpeg", fit="cover", focus=(0.5, 0.5), duck=False):
     width, height = SIZES[size]
     loop = ["-loop", "1"] if background.suffix.lower() in IMAGE_SUFFIXES else ["-stream_loop", "-1"]
     command = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
@@ -235,8 +327,14 @@ def ffmpeg_command(background, voice, music, out, duration, music_db, ass_path, 
     loudness = "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[a]"
     if music:
         command += ["-stream_loop", "-1", "-i", str(music)]
-        graph += (f"[2:a]volume={music_db}dB[bed];"
-                  f"[1:a][bed]amix=inputs=2:duration=first:normalize=0,{loudness}")
+        if duck:
+            graph += (f"[2:a]volume={music_db}dB[bed];"
+                      f"[1:a]asplit=2[voice][side];"
+                      f"[bed][side]sidechaincompress=threshold=0.03:ratio=6:attack=25:release=350[duck];"
+                      f"[voice][duck]amix=inputs=2:duration=first:normalize=0,{loudness}")
+        else:
+            graph += (f"[2:a]volume={music_db}dB[bed];"
+                      f"[1:a][bed]amix=inputs=2:duration=first:normalize=0,{loudness}")
     else:
         graph += f"[1:a]{loudness}"
     return command + ["-filter_complex", graph, "-map", "[v]", "-map", "[a]", "-t", f"{duration:.3f}",
@@ -307,53 +405,64 @@ def qa_gate(info, size, duration, captions, tolerance=0.3):
 
 def render(args):
     ffmpeg, ffprobe = find_tool("ffmpeg"), find_tool("ffprobe")
-    filters = subprocess.run([ffmpeg, "-hide_banner", "-filters"], capture_output=True, text=True).stdout
+    filters = ffmpeg_filters(ffmpeg)
     if not has_filter(filters, "ass"):
         raise RuntimeError("this ffmpeg has no 'ass' filter (built without libass). Install a full build: "
                            "apt install ffmpeg libass9 | brew install ffmpeg | winget install Gyan.FFmpeg")
     background, voice = (Path(p).resolve() for p in (args.background, args.voice))
-    source = Path(args.srt or args.script).resolve()
+    source = Path(args.srt or args.script or args.words_json).resolve()
     music = Path(args.music).resolve() if args.music else None
+    words_file = Path(args.words_json).resolve() if args.words_json else None
     out = Path(args.out).resolve()
-    for path in filter(None, (background, voice, source, music)):
+    for path in filter(None, (background, voice, source, music, words_file)):
         if not path.is_file():
             raise RuntimeError(f"missing input: {path}")
     summary, checklist_file = out.with_suffix(".json"), out.with_suffix(".qa.md")
     stills = [out.with_name(f"{out.stem}.qa{index}.jpg") for index in (1, 2, 3)]
     cover = out.with_name(f"{out.stem}.cover.jpg") if args.cover else None
     for target in (out, summary, checklist_file, *stills, *filter(None, [cover])):
-        if target in (background, voice, source, music):
+        if target in (background, voice, source, music, words_file):
             raise RuntimeError(f"output must differ from inputs: {target}")
         if target.exists() and not args.overwrite:
             raise RuntimeError(f"output exists, pass --overwrite: {target}")
     duration = media_duration(voice, ffprobe)
-    text = source.read_text(encoding="utf-8-sig")
-    if args.corrections:
-        fixes = load_corrections(args.corrections)
-        text, args.hook = apply_corrections(text, fixes), apply_corrections(args.hook, fixes)
-    if args.srt:
-        cues = parse_srt(text, duration)
+    fixes = load_corrections(args.corrections) if args.corrections else None
+    if words_file:
+        words = load_words(words_file)
+        if fixes:
+            words = [(apply_corrections(word, fixes), start, end) for word, start, end in words]
+            args.hook = apply_corrections(args.hook, fixes)
+        cues = words_to_captions(words, args.max_words, duration)
+        if not cues:
+            raise RuntimeError("words JSON has no words inside the voice duration")
     else:
-        chunks = chunk_script(text, args.max_words)
-        if not chunks:
-            raise RuntimeError("script is empty")
-        cues = timings(chunks, duration)
+        text = source.read_text(encoding="utf-8-sig")
+        if fixes:
+            text, args.hook = apply_corrections(text, fixes), apply_corrections(args.hook, fixes)
+        if args.srt:
+            cues = parse_srt(text, duration)
+        else:
+            chunks = chunk_script(text, args.max_words)
+            if not chunks:
+                raise RuntimeError("script is empty")
+            cues = timings(chunks, duration)
+    timing = "srt" if args.srt else ("words_json" if words_file else "estimated")
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent, prefix=".montaj-") as work:  # path goes through escape_filter_path
         ass_file = Path(work, "captions.ass").resolve()
         ass_file.write_text(build_ass(cues, args.hook, duration, args.font, args.highlight), encoding="utf-8")
         done = subprocess.run(ffmpeg_command(background, voice, music, out, duration, args.music_db, ass_file,
                                              args.size, ffmpeg=ffmpeg, fit=args.fit,
-                                             focus=(args.focus_x, args.focus_y)),
+                                             focus=(args.focus_x, args.focus_y), duck=args.duck),
                               stderr=subprocess.PIPE, text=True,
                               encoding="utf-8", errors="replace")
         if done.returncode:
             raise RuntimeError(f"ffmpeg failed ({done.returncode}): {done.stderr.strip()[-600:]}")
     checks = qa_gate(probe_streams(out, ffprobe), args.size, duration, len(cues))
     metadata = {"video": out.name, "duration_s": round(media_duration(out, ffprobe), 2), "captions": len(cues),
-                "size": args.size, "hook": args.hook, "music": bool(music), "fit": args.fit,
-                "highlight": args.highlight, "cover": cover.name if cover else None,
-                "timing": "srt" if args.srt else "estimated",
+                "size": args.size, "hook": args.hook, "music": bool(music), "duck": bool(args.duck and music),
+                "fit": args.fit, "highlight": args.highlight, "cover": cover.name if cover else None,
+                "timing": timing,
                 "qa_gate": [{"check": label, "ok": ok, "detail": detail} for ok, label, detail in checks]}
     summary.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
     frames = []
@@ -399,7 +508,7 @@ def qa_command(argv):
     return 0 if all(ok for ok, _, _ in checks) else 3
 
 
-JOB_PATH_KEYS = {"background", "voice", "script", "srt", "out", "music", "corrections", "preset"}
+JOB_PATH_KEYS = {"background", "voice", "script", "srt", "words_json", "out", "music", "corrections", "preset"}
 
 
 def job_to_argv(job, base, defaults=None, overwrite=False):
@@ -430,7 +539,10 @@ def batch_command(argv):
     parser = argparse.ArgumentParser(prog="montaj.py batch", description="Render many videos from one JSON file")
     parser.add_argument("jobs", help='JSON: {"defaults": {...}, "jobs": [{"background": ..., "voice": ..., ...}]}')
     parser.add_argument("--overwrite", action="store_true", help="overwrite existing outputs in every job")
+    parser.add_argument("--workers", type=int, default=1, help="render this many videos in parallel (default 1)")
     args = parser.parse_args(argv)
+    if args.workers < 1:
+        parser.error("--workers must be at least 1")
     try:
         path = Path(args.jobs).resolve()
         data = json.loads(path.read_text(encoding="utf-8-sig"))
@@ -443,8 +555,8 @@ def batch_command(argv):
     except (OSError, ValueError) as error:
         print(f"error: {args.jobs}: {error}", file=sys.stderr)
         return 1
-    codes = []
-    for number, job in enumerate(jobs, 1):
+
+    def run_job(number, job):
         label = f"job {number}/{len(jobs)} ({job.get('out', '?')})"
         try:
             code = main(job_to_argv(job, path.parent, defaults, args.overwrite))
@@ -452,6 +564,17 @@ def batch_command(argv):
             code = error.code if isinstance(error, SystemExit) else 1
             if isinstance(error, ValueError):
                 print(f"error: {error}", file=sys.stderr)
+        return code, label
+
+    pairs = list(enumerate(jobs, 1))
+    if args.workers == 1 or len(jobs) == 1:
+        results = [run_job(number, job) for number, job in pairs]
+    else:
+        with ThreadPoolExecutor(max_workers=min(args.workers, len(jobs))) as pool:
+            futures = [pool.submit(run_job, number, job) for number, job in pairs]
+            results = [future.result() for future in futures]
+    codes = []
+    for code, label in results:
         codes.append(code)
         print(f"{'OK  ' if code == 0 else 'FAIL'} {label}" + ("" if code == 0 else f" exit {code}"))
     bad = [c for c in codes if c]
@@ -459,9 +582,14 @@ def batch_command(argv):
     return 0 if not bad else (3 if all(c == 3 for c in bad) else 1)
 
 
+_IO_LOCK = threading.Lock()
+
+
 def main(argv=None):
-    for stream in (sys.stdout, sys.stderr):
-        stream.reconfigure(encoding="utf-8", errors="replace")
+    with _IO_LOCK:
+        for stream in (sys.stdout, sys.stderr):
+            if hasattr(stream, "reconfigure"):
+                stream.reconfigure(encoding="utf-8", errors="replace")
     argv = sys.argv[1:] if argv is None else list(argv)
     if argv and argv[0] == "qa":
         return qa_command(argv[1:])
@@ -474,9 +602,12 @@ def main(argv=None):
     text = parser.add_mutually_exclusive_group(required=True)
     text.add_argument("--script", help="UTF-8 text that the voice reads; timing is estimated")
     text.add_argument("--srt", help="subtitle file with measured timing, e.g. from a transcription tool")
+    text.add_argument("--words-json", help="Whisper word timestamps JSON or a flat [{word,start,end}] list")
     parser.add_argument("--out", required=True, help="output .mp4")
     parser.add_argument("--hook", default="", help="headline shown for the first 3 seconds")
     parser.add_argument("--music", help="background music, looped")
+    parser.add_argument("--duck", action="store_true",
+                        help="duck the music under the voice with sidechaincompress when --music is given")
     parser.add_argument("--music-db", type=float, help="music level in dB (default -22)")
     parser.add_argument("--size", choices=sorted(SIZES),
                         help=f"output size; 720x1280 renders faster and smaller (default {DEFAULT_SIZE})")
@@ -487,7 +618,7 @@ def main(argv=None):
     parser.add_argument("--focus-x", type=float, default=0.5, help="cover crop position, 0 left .. 1 right (default 0.5)")
     parser.add_argument("--focus-y", type=float, default=0.5, help="cover crop position, 0 top .. 1 bottom (default 0.5)")
     parser.add_argument("--highlight", help="tint the word being spoken: yellow|green|cyan|orange|pink or #RRGGBB "
-                        "(word timing is estimated inside each caption)")
+                        "(word timing comes from --words-json when given, estimated inside each caption otherwise)")
     parser.add_argument("--cover", action="store_true", help="also write <out>.cover.jpg, a thumbnail frame with the hook")
     parser.add_argument("--font", default="Arial")
     parser.add_argument("--max-words", type=int, help="words per caption (default 4)")

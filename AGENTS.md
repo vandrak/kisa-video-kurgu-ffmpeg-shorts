@@ -10,8 +10,8 @@ Rules for any coding agent (Codex CLI, Gemini CLI, OpenCode, Cursor, Antigravity
 - `--size 720x1280` or `--preset shorts-720p` for 720p; default is 1080x1920. `--corrections file.json` fixes caption spellings.
 - Exit codes: 0 ok, 1 error, 3 rendered but the output QA gate failed. `montaj.py qa video.mp4 --duration SECONDS` re-runs the gate.
 - `sessizlik_kes.py voice.wav voice.cut.wav` removes long silences before assembly.
-- `--fit blur` (landscape source), `--focus-x/--focus-y` (crop position), `--highlight yellow` (tint the spoken word), `--cover` (thumbnail jpg).
-- `montaj.py batch jobs.json` renders many videos; `sahne_algila.py clip.mp4` lists scene cuts of a background.
+- `--fit blur` (landscape source), `--focus-x/--focus-y` (crop position), `--highlight yellow` (tint the spoken word), `--words-json words.json` (real Whisper/flat word timing), `--music music.mp3 --duck` (sidechain ducking), `--cover` (thumbnail jpg).
+- `montaj.py batch jobs.json [--workers N]` renders many videos (default 1 worker); `sahne_algila.py clip.mp4` lists scene cuts of a background. `sessizlik_kes.py` passes its graph via a file, so hundreds of cuts work.
 - ffmpeg/ffprobe come from PATH, or from the `FFMPEG` / `FFPROBE` environment variables.
 - Never upload or post a video without explicit approval. Use only footage, voice and music you have rights to.
 
